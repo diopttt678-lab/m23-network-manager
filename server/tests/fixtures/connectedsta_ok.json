@@ -1,0 +1,20 @@
+{
+  "reply": "ok",
+  "connected_sta": [
+    {
+      "hostname": "MacBook Pro de Alex",
+      "ip": "192.168.100.101",
+      "mac": "A4:83:E7:22:11:4F"
+    },
+    {
+      "hostname": "iPhone 15 - Mehdi",
+      "ip": "192.168.100.102",
+      "mac": "7C:2A:DB:91:33:AA"
+    },
+    {
+      "hostname": "ThinkPad T14 - Maxime",
+      "ip": "192.168.100.103",
+      "mac": "E0:2B:96:44:81:7C"
+    }
+  ]
+}

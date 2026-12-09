@@ -1,0 +1,13 @@
+{
+  "reply": "ok",
+  "operator": "Orange 4G",
+  "network_state": "LTE Enregistré",
+  "network_type": "LTE Cat.4",
+  "rsrp": -86,
+  "rssi": -62,
+  "battery": 82,
+  "charging": false,
+  "wan_ip": "10.142.88.204",
+  "ssid": "M23-4G-Internat",
+  "sta_count": 3
+}

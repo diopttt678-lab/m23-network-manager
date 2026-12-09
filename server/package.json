@@ -1,0 +1,17 @@
+{
+  "name": "m23-network-manager-server",
+  "version": "1.0.0",
+  "description": "Backend API & M23 Modem Reverse Engineering Adapter with SQLite",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test tests/**/*.test.js"
+  },
+  "dependencies": {
+    "axios": "^1.7.9",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2"
+  }
+}

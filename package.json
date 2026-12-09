@@ -1,0 +1,23 @@
+{
+  "name": "m23-network-manager",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Full-stack local proxy & React dashboard for managing a 4G LTE Mobile WiFi M23 modem and shared 100GB data plan.",
+  "scripts": {
+    "install:all": "npm --prefix server install && npm --prefix client install",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "start": "npm --prefix server start",
+    "build": "npm --prefix client run build",
+    "test": "npm --prefix server test"
+  },
+  "keywords": [
+    "4g-modem",
+    "lte-router",
+    "react",
+    "express",
+    "sqlite",
+    "network-monitor"
+  ],
+  "license": "MIT"
+}
