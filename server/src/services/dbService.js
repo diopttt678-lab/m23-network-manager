@@ -42,6 +42,8 @@ class DbService {
         ip TEXT,
         userAssigned TEXT,
         isBlocked INTEGER DEFAULT 0,
+        source TEXT DEFAULT 'mock',
+        isOnline INTEGER DEFAULT 1,
         firstSeen TEXT,
         lastSeen TEXT
       );
@@ -68,6 +70,15 @@ class DbService {
         isRead INTEGER DEFAULT 0
       );
     `);
+
+    // Migration douce pour bases SQLite existantes
+    const deviceCols = this.db.prepare('PRAGMA table_info(devices)').all().map(c => c.name);
+    if (!deviceCols.includes('source')) {
+      this.db.exec("ALTER TABLE devices ADD COLUMN source TEXT DEFAULT 'mock'");
+    }
+    if (!deviceCols.includes('isOnline')) {
+      this.db.exec('ALTER TABLE devices ADD COLUMN isOnline INTEGER DEFAULT 1');
+    }
   }
 
   seedDefaultData() {
@@ -77,6 +88,7 @@ class DbService {
       ['userCount', process.env.USER_COUNT || '3'],
       ['dailyQuotaGB', process.env.DAILY_QUOTA_GB || '3.33'],
       ['dailyWarningGB', process.env.DAILY_WARNING_GB || '3.0'],
+      ['userNames', JSON.stringify(['Utilisateur 1', 'Utilisateur 2', 'Utilisateur 3'])],
       ['theme', 'dark'],
       ['maskWanIp', 'true']
     ];
@@ -114,19 +126,19 @@ class DbService {
       }
     }
 
-    // 3. Appareils par défaut
+    // 3. Appareils par défaut (mode simulation)
     const countDevices = this.db.prepare('SELECT COUNT(*) as c FROM devices').all()[0].c;
     if (countDevices === 0) {
       const insertDev = this.db.prepare(`
-        INSERT INTO devices (mac, hostname, ip, userAssigned, isBlocked, firstSeen, lastSeen)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO devices (mac, hostname, ip, userAssigned, isBlocked, source, isOnline, firstSeen, lastSeen)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
 
       const nowStr = new Date().toISOString();
-      insertDev.run('A4:83:E7:22:11:4F', 'MacBook Pro de Alex', '192.168.100.101', 'Alex', 0, nowStr, nowStr);
-      insertDev.run('7C:2A:DB:91:33:AA', 'iPhone 15 - Mehdi', '192.168.100.102', 'Mehdi', 0, nowStr, nowStr);
-      insertDev.run('E0:2B:96:44:81:7C', 'ThinkPad T14 - Maxime', '192.168.100.103', 'Maxime', 0, nowStr, nowStr);
-      insertDev.run('68:3E:34:CC:89:12', 'Xiaomi Redmi Inconnu', '192.168.100.109', 'Inconnu', 1, nowStr, nowStr);
+      insertDev.run('A4:83:E7:22:11:4F', 'MacBook Pro (Démo)', '192.168.100.101', 'Utilisateur 1', 0, 'mock', 1, nowStr, nowStr);
+      insertDev.run('7C:2A:DB:91:33:AA', 'Smartphone (Démo)', '192.168.100.102', 'Utilisateur 2', 0, 'mock', 1, nowStr, nowStr);
+      insertDev.run('E0:2B:96:44:81:7C', 'PC Portable (Démo)', '192.168.100.103', 'Utilisateur 3', 0, 'mock', 1, nowStr, nowStr);
+      insertDev.run('68:3E:34:CC:89:12', 'Appareil Inconnu (Démo)', '192.168.100.109', 'Inconnu', 1, 'mock', 0, nowStr, nowStr);
     }
 
     // 4. SMS initiaux
@@ -182,17 +194,28 @@ class DbService {
   }
 
   // --- Helpers Appareils ---
-  getAllDevices() {
-    return this.db.prepare('SELECT * FROM devices ORDER BY lastSeen DESC').all();
+  getAllDevices(source = null) {
+    if (source) {
+      return this.db.prepare('SELECT * FROM devices WHERE source = ? ORDER BY isOnline DESC, lastSeen DESC').all(source);
+    }
+    return this.db.prepare('SELECT * FROM devices ORDER BY isOnline DESC, lastSeen DESC').all();
+  }
+
+  markDevicesOffline(source = 'real') {
+    this.db.prepare('UPDATE devices SET isOnline = 0 WHERE source = ?').run(source);
   }
 
   upsertDevice(device) {
+    const source = device.source || 'mock';
+    const isOnline = device.isOnline !== undefined ? (device.isOnline ? 1 : 0) : 1;
     this.db.prepare(`
-      INSERT INTO devices (mac, hostname, ip, userAssigned, isBlocked, firstSeen, lastSeen)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO devices (mac, hostname, ip, userAssigned, isBlocked, source, isOnline, firstSeen, lastSeen)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(mac) DO UPDATE SET
         hostname = COALESCE(excluded.hostname, devices.hostname),
         ip = excluded.ip,
+        source = excluded.source,
+        isOnline = excluded.isOnline,
         lastSeen = excluded.lastSeen
     `).run(
       device.mac,
@@ -200,6 +223,8 @@ class DbService {
       device.ip,
       device.userAssigned || 'Non assigné',
       device.isBlocked || 0,
+      source,
+      isOnline,
       device.firstSeen || new Date().toISOString(),
       new Date().toISOString()
     );
@@ -225,6 +250,10 @@ class DbService {
       INSERT INTO modem_cache (key, data, updatedAt) VALUES (?, ?, ?)
       ON CONFLICT(key) DO UPDATE SET data = excluded.data, updatedAt = excluded.updatedAt
     `).run(key, JSON.stringify(data), new Date().toISOString());
+  }
+
+  deleteCache(key) {
+    this.db.prepare('DELETE FROM modem_cache WHERE key = ?').run(key);
   }
 
   // --- Helpers Alertes ---

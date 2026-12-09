@@ -108,15 +108,25 @@ ENABLE_REAL_MAC_CONTROL=false
 
 ---
 
-## 🚦 4. Basculement MODE MOCK ⇄ MODE REAL
+## 🚦 4. Configuration rapide depuis l'Interface Web (Multi-Utilisateurs)
+
+Aucune modification manuelle de fichier n'est obligatoire pour utiliser l'application avec votre propre modem M23 :
+
+1. Connectez votre ordinateur au réseau Wi-Fi de votre modem M23.
+2. Lancez le serveur backend et l'interface React, puis ouvrez **`http://127.0.0.1:3000`**.
+3. Allez dans l'onglet **« Connexion & Réglages »** (ou cliquez sur le badge IP en haut à droite).
+4. Saisissez l'**adresse IP** de votre modem (ex: `192.168.100.1`, `192.168.1.1`, `192.168.8.1`), votre utilisateur/mot de passe, puis cliquez sur **« Tester la connexion »** et **« Enregistrer & Appliquer »**.
+5. Personnalisez dans la même page votre forfait total (ex: `100 Go`), le nombre d'utilisateurs et leurs prénoms.
+
+### Basculement MODE MOCK ⇄ MODE REAL
 
 1. **MODE MOCK (`MODE=mock`)** :
-   - Fonctionne sans être connecté au modem M23.
-   - Fournit des métriques 4G complètes, 3 colocataires (*Alex, Mehdi, Maxime*), un historique 30 jours dans SQLite, une simulation de batterie, signal et SMS.
+   - Fonctionne sans être connecté au modem M23 (idéal pour découvrir ou tester).
+   - Fournit des métriques 4G simulées, un historique 30 jours dans SQLite et des appareils de démonstration.
 2. **MODE REAL (`MODE=real`)** :
-   - Échange en direct avec `http://192.168.100.1`.
+   - Échange en direct avec l'IP configurée de votre modem M23.
    - **Résilience hors-ligne (Stale Cache)** : Si le modem s'éteint ou redémarre, le serveur ne plante jamais. Il sert les dernières données connues avec leur date d'observation (`lastSeen`), en signalant clairement que les données sont anciennes.
-   - **Sécurité** : Aucun IMEI, mot de passe Wi-Fi ou secret n'est transmis à l'interface React.
+   - **Sécurité** : Aucun IMEI, mot de passe Wi-Fi ou mot de passe administrateur n'est transmis à l'interface React.
 
 ---
 
@@ -144,7 +154,7 @@ npm start
 cd server
 npm test
 ```
-*Résultat : 16 tests unitaires et d'intégration validés à 100%.*
+*Résultat : 20 tests unitaires et d'intégration validés à 100%.*
 
 ### Étape 3 : Démarrer le Frontend React (Vite)
 ```bash

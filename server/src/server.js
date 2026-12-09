@@ -19,6 +19,7 @@ const usageRoutes = require('./routes/usage');
 const smsRoutes = require('./routes/sms');
 const settingsRoutes = require('./routes/settings');
 const actionsRoutes = require('./routes/actions');
+const m23Service = require('./services/m23Service');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -59,7 +60,8 @@ app.use(express.static(distPath));
 app.get('/health', (req, res) => {
   res.json({
     status: 'ok',
-    mode: process.env.MODE || 'mock',
+    mode: m23Service.mode,
+    modemBaseUrl: m23Service.baseUrl,
     uptime: Math.round(process.uptime()),
     timestamp: new Date().toISOString()
   });
@@ -81,7 +83,7 @@ if (require.main === module) {
   const server = app.listen(PORT, HOST, () => {
     console.log(`\n=============================================================`);
     console.log(`📡 M23 Network Manager API en cours d'exécution sur http://${HOST}:${PORT}`);
-    console.log(`⚙️  Mode actif : ${(process.env.MODE || 'mock').toUpperCase()}`);
+    console.log(`⚙️  Mode actif : ${m23Service.mode.toUpperCase()} (${m23Service.baseUrl})`);
     console.log(`🔒 Liaison réseau : ${HOST} (Sécurité locale)`);
     console.log(`=============================================================\n`);
   });

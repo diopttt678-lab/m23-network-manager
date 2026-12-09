@@ -11,14 +11,13 @@ const dbService = require('./dbService');
 
 class M23Service {
   constructor() {
-    this.reloadConfig();
     this.sessionId = null;
     this.sessionExpiresAt = 0;
     this.isReauthenticating = false;
 
     // Client HTTP dédié au modem
     this.client = axios.create({
-      baseURL: this.baseUrl,
+      baseURL: 'http://192.168.100.1',
       timeout: 4000,
       headers: {
         'Content-Type': 'application/json',
@@ -26,21 +25,205 @@ class M23Service {
         'Accept': 'application/json, text/plain, */*'
       }
     });
+
+    this.reloadConfig();
   }
 
   /**
-   * Recharge la configuration depuis l'environnement ou la base SQLite
+   * Valide et normalise l'IP / URL du modem (ex: "192.168.100.1" -> "http://192.168.100.1")
+   */
+  normalizeModemUrl(input) {
+    if (!input || typeof input !== 'string') {
+      throw new Error('Adresse IP ou URL du modem requise.');
+    }
+    const trimmed = input.trim().replace(/\/+$/, '');
+    if (!trimmed) {
+      throw new Error('Adresse IP ou URL du modem requise.');
+    }
+
+    const withScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed) ? trimmed : `http://${trimmed}`;
+    let parsed;
+    try {
+      parsed = new URL(withScheme);
+    } catch {
+      throw new Error('Format d\'adresse IP ou URL invalide.');
+    }
+
+    if (!['http:', 'https:'].includes(parsed.protocol)) {
+      throw new Error('Seuls les protocoles HTTP et HTTPS sont autorisés.');
+    }
+    if (parsed.username || parsed.password) {
+      throw new Error('Ne pas inclure d\'identifiants directement dans l\'URL du modem.');
+    }
+    if ((parsed.pathname && parsed.pathname !== '/') || parsed.search || parsed.hash) {
+      throw new Error('Entrez uniquement l\'IP ou l\'origine du modem (ex: 192.168.100.1).');
+    }
+    if (!parsed.hostname || !/^[a-zA-Z0-9.-]+$/.test(parsed.hostname)) {
+      throw new Error('Nom d\'hôte ou adresse IP du modem invalide.');
+    }
+
+    return parsed.origin;
+  }
+
+  /**
+   * Recharge la configuration depuis l'environnement et les préférences SQLite persistées
    */
   reloadConfig() {
-    this.mode = (process.env.MODE || 'mock').toLowerCase();
-    this.baseUrl = process.env.MODEM_BASE_URL || 'http://192.168.100.1';
-    this.cmdPath = process.env.MODEM_CMD_PATH || ''; // Laissé vide si racine '/'
-    this.username = process.env.MODEM_USERNAME || 'admin';
+    const dbSettings = process.env.NODE_ENV !== 'test' ? dbService.getAllSettings() : {};
+
+    this.mode = (dbSettings.mode || process.env.MODE || 'mock').toLowerCase();
+    const rawUrl = dbSettings.modemBaseUrl || process.env.MODEM_BASE_URL || 'http://192.168.100.1';
+    try {
+      this.baseUrl = this.normalizeModemUrl(rawUrl);
+    } catch {
+      this.baseUrl = 'http://192.168.100.1';
+    }
+    this.cmdPath = dbSettings.modemCmdPath !== undefined
+      ? dbSettings.modemCmdPath
+      : (process.env.MODEM_CMD_PATH !== undefined ? process.env.MODEM_CMD_PATH : 'himiapi/json');
+    this.username = dbSettings.modemUsername || process.env.MODEM_USERNAME || 'admin';
     this.password = process.env.MODEM_PASSWORD || 'admin';
 
     this.enableRealReboot = process.env.ENABLE_REAL_REBOOT === 'true';
     this.enableRealSms = process.env.ENABLE_REAL_SMS === 'true';
     this.enableRealMacControl = process.env.ENABLE_REAL_MAC_CONTROL === 'true';
+
+    if (this.client) {
+      this.client.defaults.baseURL = this.baseUrl;
+    }
+  }
+
+  /**
+   * Met à jour dynamiquement l'adresse IP, le mode et les identifiants du modem
+   */
+  updateConnectionConfig({ mode, modemBaseUrl, modemCmdPath, modemUsername, modemPassword } = {}) {
+    const prevBaseUrl = this.baseUrl;
+    const prevMode = this.mode;
+
+    if (mode !== undefined) {
+      const normalizedMode = String(mode).toLowerCase();
+      if (!['mock', 'real'].includes(normalizedMode)) {
+        throw new Error('Mode invalide (valeurs autorisées : mock ou real).');
+      }
+      this.mode = normalizedMode;
+    }
+
+    if (modemBaseUrl !== undefined) {
+      this.baseUrl = this.normalizeModemUrl(modemBaseUrl);
+    }
+
+    if (modemCmdPath !== undefined) {
+      const cleanedPath = String(modemCmdPath).trim().replace(/^\/+/, '').replace(/\/+$/, '');
+      if (cleanedPath.includes('://') || cleanedPath.includes('..')) {
+        throw new Error('Chemin API du modem invalide.');
+      }
+      this.cmdPath = cleanedPath;
+    }
+
+    if (modemUsername !== undefined && String(modemUsername).trim() !== '') {
+      this.username = String(modemUsername).trim();
+    }
+
+    if (modemPassword !== undefined && String(modemPassword) !== '') {
+      this.password = String(modemPassword);
+    }
+
+    if (this.client) {
+      this.client.defaults.baseURL = this.baseUrl;
+    }
+
+    // Réinitialise la session et le cache si la cible change
+    this.sessionId = null;
+    this.sessionExpiresAt = 0;
+    if (prevBaseUrl !== this.baseUrl || prevMode !== this.mode) {
+      dbService.deleteCache('last_status');
+    }
+
+    if (process.env.NODE_ENV !== 'test') {
+      dbService.updateSetting('mode', this.mode);
+      dbService.updateSetting('modemBaseUrl', this.baseUrl);
+      dbService.updateSetting('modemCmdPath', this.cmdPath);
+      dbService.updateSetting('modemUsername', this.username);
+    }
+
+    return {
+      mode: this.mode,
+      modemBaseUrl: this.baseUrl,
+      modemCmdPath: this.cmdPath || '(racine /)',
+      modemUsername: this.username,
+      hasModemPassword: Boolean(this.password)
+    };
+  }
+
+  /**
+   * Teste la connexion à une IP/URL de modem sans écraser la configuration active
+   */
+  async testConnection({ modemBaseUrl, modemCmdPath, modemUsername, modemPassword } = {}) {
+    const targetBaseUrl = this.normalizeModemUrl(modemBaseUrl || this.baseUrl);
+    const rawPath = modemCmdPath !== undefined ? modemCmdPath : this.cmdPath;
+    const cleanedPath = String(rawPath || '').trim().replace(/^\/+/, '').replace(/\/+$/, '');
+    const targetUrl = cleanedPath ? `/${cleanedPath}` : '/';
+    const user = (modemUsername && String(modemUsername).trim()) || this.username || 'admin';
+    const pass = (modemPassword !== undefined && String(modemPassword) !== '') ? String(modemPassword) : this.password;
+
+    const probeClient = axios.create({
+      baseURL: targetBaseUrl,
+      timeout: 4000,
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) M23-Network-Manager',
+        'Accept': 'application/json, text/plain, */*'
+      }
+    });
+
+    try {
+      const loginRes = await probeClient.post(targetUrl, {
+        cmdid: 'login',
+        username: user,
+        password: pass
+      });
+      const loginData = loginRes.data;
+      const session = loginData?.session || loginData?.sessionId;
+
+      if (!loginData || (loginData.reply !== 'ok' && !session)) {
+        return {
+          success: false,
+          reachable: true,
+          authenticated: false,
+          modemBaseUrl: targetBaseUrl,
+          message: loginData?.message || 'Modem joignable mais authentification refusée (vérifiez utilisateur/mot de passe).'
+        };
+      }
+
+      const [ovRes, stRes] = await Promise.all([
+        probeClient.post(targetUrl, { cmdid: 'getoverview', ...(session ? { sessionId: session } : {}) }).catch(() => ({ data: {} })),
+        probeClient.post(targetUrl, { cmdid: 'getallstatus', ...(session ? { sessionId: session } : {}) }).catch(() => ({ data: {} }))
+      ]);
+
+      const normalized = this.normalizeStatus(ovRes.data, stRes.data, false);
+      return {
+        success: true,
+        reachable: true,
+        authenticated: true,
+        modemBaseUrl: targetBaseUrl,
+        message: `Connexion réussie au modem (${normalized.operator}, ${normalized.signalDbm} dBm, SSID: ${normalized.wifiSsid}).`,
+        preview: {
+          operator: normalized.operator,
+          signalDbm: normalized.signalDbm,
+          signalBars: normalized.signalBars,
+          networkState: normalized.networkState,
+          wifiSsid: normalized.wifiSsid
+        }
+      };
+    } catch (err) {
+      return {
+        success: false,
+        reachable: false,
+        authenticated: false,
+        modemBaseUrl: targetBaseUrl,
+        message: `Modem injoignable sur ${targetBaseUrl} (${err.message}). Vérifiez que vous êtes connecté au Wi-Fi du modem et que l'IP est correcte.`
+      };
+    }
   }
 
   /**
@@ -203,7 +386,7 @@ class M23Service {
    */
   async getConnectedDevices() {
     if (this.mode === 'mock') {
-      return dbService.getAllDevices();
+      return dbService.getAllDevices('mock');
     }
 
     try {
@@ -211,6 +394,9 @@ class M23Service {
       const rawList = Array.isArray(res?.params)
         ? res.params
         : (res?.connected_sta || res?.station_list || res?.stations || []);
+
+      // Marque d'abord les stations réelles connues hors-ligne avant de rafraîchir celles connectées
+      dbService.markDevicesOffline('real');
 
       // Enregistre ou met à jour dans la base SQLite locale
       const nowStr = new Date().toISOString();
@@ -221,14 +407,16 @@ class M23Service {
             mac,
             hostname: st.devname || st.hostname || st.name || 'Station',
             ip: st.devip || st.ip || st.ip_addr || '192.168.100.x',
+            source: 'real',
+            isOnline: 1,
             lastSeen: nowStr
           });
         }
       }
 
-      return dbService.getAllDevices();
+      return dbService.getAllDevices('real');
     } catch (err) {
-      return dbService.getAllDevices().map(d => ({ ...d, isStale: true }));
+      return dbService.getAllDevices('real').map(d => ({ ...d, isStale: true }));
     }
   }
 

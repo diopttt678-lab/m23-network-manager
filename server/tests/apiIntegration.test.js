@@ -115,4 +115,66 @@ describe('API REST Integration Tests', () => {
     assert.equal(withConfirm.status, 200);
     assert.equal(withConfirm.data.success, true);
   });
+
+  test('POST /api/settings/modem - Configuration dynamique IP modem et sécurité', async () => {
+    // URL invalide rejetée
+    const badRes = await fetchJson('/api/settings/modem', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'mock', modemBaseUrl: 'ftp://192.168.1.1' })
+    });
+    assert.equal(badRes.status, 400);
+
+    // IP valide acceptée et sans fuite de mot de passe
+    const goodRes = await fetchJson('/api/settings/modem', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'mock',
+        modemBaseUrl: '192.168.1.1',
+        modemCmdPath: 'himiapi/json',
+        modemUsername: 'admin',
+        modemPassword: 'super_secret_password'
+      })
+    });
+    assert.equal(goodRes.status, 200);
+    assert.equal(goodRes.data.success, true);
+    assert.equal(goodRes.data.system.modemBaseUrl, 'http://192.168.1.1');
+    assert.equal(goodRes.data.system.modemPassword, undefined);
+    assert.equal(goodRes.data.system.hasModemPassword, true);
+
+    const settingsGet = await fetchJson('/api/settings');
+    assert.equal(settingsGet.status, 200);
+    assert.equal(settingsGet.data.system.modemBaseUrl, 'http://192.168.1.1');
+    assert.equal(settingsGet.data.system.modemPassword, undefined);
+  });
+
+  test('PATCH /api/settings - Personnalisation des noms utilisateurs', async () => {
+    const initial = await fetchJson('/api/settings');
+    const prevUserNames = initial.data.settings.userNames;
+
+    try {
+      const patchRes = await fetchJson('/api/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userNames: ['Alice', 'Bob', 'Charlie'] })
+      });
+      assert.equal(patchRes.status, 200);
+
+      const usageRes = await fetchJson('/api/usage');
+      assert.equal(usageRes.status, 200);
+      assert.deepEqual(
+        usageRes.data.roommates.map(r => r.name),
+        ['Alice', 'Bob', 'Charlie']
+      );
+    } finally {
+      if (prevUserNames) {
+        await fetchJson('/api/settings', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userNames: prevUserNames })
+        });
+      }
+    }
+  });
 });

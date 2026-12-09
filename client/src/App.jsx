@@ -88,6 +88,27 @@ export default function App() {
   const [deviceSearch, setDeviceSearch] = useState('');
   const [deviceFilter, setDeviceFilter] = useState('all');
 
+  // Formulaire de configuration du modem (IP, mode, identifiants)
+  const [modemMode, setModemMode] = useState('mock');
+  const [modemIp, setModemIp] = useState('http://192.168.100.1');
+  const [modemCmdPath, setModemCmdPath] = useState('himiapi/json');
+  const [modemUsername, setModemUsername] = useState('admin');
+  const [modemPassword, setModemPassword] = useState('');
+  const [showModemPwd, setShowModemPwd] = useState(false);
+  const [testingModem, setTestingModem] = useState(false);
+  const [savingModem, setSavingModem] = useState(false);
+  const [modemTestResult, setModemTestResult] = useState(null);
+  const [modemFormInit, setModemFormInit] = useState(false);
+
+  // Formulaire de configuration du forfait & utilisateurs
+  const [planTotalGB, setPlanTotalGB] = useState('100');
+  const [planUserCount, setPlanUserCount] = useState('3');
+  const [planDailyQuotaGB, setPlanDailyQuotaGB] = useState('3.33');
+  const [planDailyWarningGB, setPlanDailyWarningGB] = useState('3');
+  const [planUserNames, setPlanUserNames] = useState('Utilisateur 1, Utilisateur 2, Utilisateur 3');
+  const [savingPlan, setSavingPlan] = useState(false);
+  const [planFormInit, setPlanFormInit] = useState(false);
+
   // Notification Toast Helper
   const showNotification = (message, type = 'info') => {
     setToast({ message, type });
@@ -116,6 +137,31 @@ export default function App() {
       setDevices(Array.isArray(devRes) ? devRes : []);
       setSmsData(smsRes || { sms: [], realSmsEnabled: false });
       setAppSettings(setRes);
+
+      if (!modemFormInit && setRes?.system) {
+        setModemMode(setRes.system.mode || 'mock');
+        setModemIp(setRes.system.modemBaseUrl || 'http://192.168.100.1');
+        setModemCmdPath(setRes.system.rawModemCmdPath !== undefined ? setRes.system.rawModemCmdPath : 'himiapi/json');
+        setModemUsername(setRes.system.modemUsername || 'admin');
+        setModemFormInit(true);
+      }
+
+      if (!planFormInit && setRes?.settings) {
+        const s = setRes.settings;
+        setPlanTotalGB(String(s.totalQuotaGB || '100'));
+        setPlanUserCount(String(s.userCount || '3'));
+        setPlanDailyQuotaGB(String(s.dailyQuotaGB || '3.33'));
+        setPlanDailyWarningGB(String(s.dailyWarningGB || '3'));
+        if (s.userNames) {
+          try {
+            const parsed = JSON.parse(s.userNames);
+            if (Array.isArray(parsed)) setPlanUserNames(parsed.join(', '));
+          } catch {
+            setPlanUserNames(String(s.userNames));
+          }
+        }
+        setPlanFormInit(true);
+      }
     } catch (err) {
       console.error('Erreur synchronisation API proxy:', err);
     } finally {
@@ -199,6 +245,113 @@ export default function App() {
     }
   };
 
+  const handleAssignDeviceUser = async (mac, userAssigned) => {
+    try {
+      const res = await fetch(`/api/devices/${encodeURIComponent(mac)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userAssigned })
+      }).then(r => r.json());
+      if (res.success) {
+        showNotification(`Appareil attribué à ${userAssigned}.`, 'success');
+        fetchAllData();
+      }
+    } catch {
+      showNotification('Erreur lors de l\'attribution de l\'appareil', 'error');
+    }
+  };
+
+  const handleTestModemConnection = async () => {
+    setTestingModem(true);
+    setModemTestResult(null);
+    try {
+      const res = await fetch('/api/settings/modem/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          modemBaseUrl: modemIp,
+          modemCmdPath,
+          modemUsername,
+          modemPassword
+        })
+      }).then(r => r.json());
+      setModemTestResult(res);
+    } catch {
+      setModemTestResult({
+        success: false,
+        message: 'Impossible de contacter le serveur proxy local.'
+      });
+    } finally {
+      setTestingModem(false);
+    }
+  };
+
+  const handleSaveModemConfig = async (e, overrideMode = null) => {
+    if (e) e.preventDefault();
+    const targetMode = overrideMode || modemMode;
+    setSavingModem(true);
+    try {
+      const res = await fetch('/api/settings/modem', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: targetMode,
+          modemBaseUrl: modemIp,
+          modemCmdPath,
+          modemUsername,
+          modemPassword
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        showNotification(data.message || 'Configuration du modem invalide.', 'error');
+      } else {
+        setModemMode(targetMode);
+        setModemPassword('');
+        showNotification(data.message || 'Configuration du modem appliquée.', 'success');
+        await fetchAllData();
+      }
+    } catch {
+      showNotification('Erreur lors de la sauvegarde du modem.', 'error');
+    } finally {
+      setSavingModem(false);
+    }
+  };
+
+  const handleSavePlanSettings = async (e) => {
+    e.preventDefault();
+    setSavingPlan(true);
+    try {
+      const namesList = planUserNames
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean);
+
+      const res = await fetch('/api/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          totalQuotaGB: Number(planTotalGB),
+          userCount: Number(planUserCount),
+          dailyQuotaGB: Number(planDailyQuotaGB),
+          dailyWarningGB: Number(planDailyWarningGB),
+          userNames: namesList
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        showNotification(data.error || 'Paramètres de forfait invalides.', 'error');
+      } else {
+        showNotification('Paramètres du forfait et utilisateurs mis à jour.', 'success');
+        await fetchAllData();
+      }
+    } catch {
+      showNotification('Erreur lors de la mise à jour du forfait.', 'error');
+    } finally {
+      setSavingPlan(false);
+    }
+  };
+
   // Filtrage des appareils
   const filteredDevices = useMemo(() => {
     return devices.filter(d => {
@@ -218,10 +371,14 @@ export default function App() {
   // Données d'usage calculées
   const dailyUsedGB = usage?.dailyUsedGB ?? 2.74;
   const dailyQuotaGB = usage?.dailyQuotaGB ?? 3.33;
+  const dailyWarningGB = usage?.dailyWarningGB ?? 3.0;
   const remainingDailyGB = usage?.remainingDailyGB ?? 0.59;
   const totalPlanGB = usage?.totalPlanGB ?? 100;
   const monthlyUsedGB = usage?.monthlyUsedGB ?? 41.8;
   const remainingPlanGB = usage?.remainingPlanGB ?? 58.2;
+  const userCount = usage?.userCount ?? 3;
+  const quotaPerUserGB = usage?.quotaPerUserGB ?? +(dailyQuotaGB / userCount).toFixed(2);
+  const userNames = usage?.userNames ?? ['Utilisateur 1', 'Utilisateur 2', 'Utilisateur 3'];
 
   // Calculateur d'activités (heures restantes selon remainingDailyGB)
   const remainingHours = useMemo(() => {
@@ -235,8 +392,8 @@ export default function App() {
     };
   }, [remainingDailyGB]);
 
-  // Alerte quota journalier (> 3.0 Go ou 90%)
-  const isOverWarningThreshold = dailyUsedGB >= 3.0;
+  // Alerte quota journalier
+  const isOverWarningThreshold = dailyUsedGB >= dailyWarningGB;
   const isDailyOverQuota = dailyUsedGB >= dailyQuotaGB;
 
   // Statistiques analytics
@@ -288,7 +445,7 @@ export default function App() {
             </div>
             <div>
               <h1 className="font-extrabold text-sm tracking-tight">M23 Network Manager</h1>
-              <p className="text-[11px] text-slate-400 font-medium">Forfait 100 Go • 3 Pers.</p>
+              <p className="text-[11px] text-slate-400 font-medium">Forfait {totalPlanGB} Go • {userCount} Pers.</p>
             </div>
           </div>
 
@@ -302,7 +459,8 @@ export default function App() {
               { id: 'sms', label: 'Gestionnaire SMS 4G', icon: MessageSquare, badge: smsData.sms.length },
               { id: 'simulator', label: 'Calculateur d\'Usage', icon: Sliders },
               { id: 'wifi', label: 'Paramètres Wi-Fi', icon: Wifi },
-              { id: 'system', label: 'Système & Matériel', icon: Server }
+              { id: 'system', label: 'Système & Matériel', icon: Server },
+              { id: 'settings', label: 'Connexion & Réglages', icon: Settings }
             ].map(item => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
@@ -348,21 +506,31 @@ export default function App() {
             </button>
           </div>
 
-          <div className={`p-3 rounded-xl border text-[11px] ${
-            status?.isOffline
-              ? 'bg-rose-500/10 border-rose-500/30 text-rose-300'
-              : status?.isStale
-                ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
-                : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-          }`}>
-            <div className="flex items-center gap-1.5 font-bold mb-1">
-              <span className={`w-2 h-2 rounded-full ${status?.isOffline ? 'bg-rose-500' : 'bg-emerald-400 animate-pulse'}`}></span>
-              {status?.isOffline ? 'Modem Déconnecté' : appSettings?.system?.mode === 'mock' ? 'Mode MOCK (Simulation)' : 'Modem M23 LIVE'}
+          <button
+            onClick={() => setActiveTab('settings')}
+            className={`w-full text-left p-3 rounded-xl border text-[11px] transition hover:opacity-90 ${
+              status?.isOffline
+                ? 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                : status?.isStale
+                  ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                  : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+            }`}
+            title="Cliquer pour configurer l'IP du modem"
+          >
+            <div className="flex items-center justify-between gap-1.5 font-bold mb-1">
+              <div className="flex items-center gap-1.5">
+                <span className={`w-2 h-2 rounded-full ${status?.isOffline ? 'bg-rose-500' : 'bg-emerald-400 animate-pulse'}`}></span>
+                {status?.isOffline ? 'Modem Déconnecté' : appSettings?.system?.mode === 'mock' ? 'Mode MOCK (Démo)' : 'Modem M23 LIVE'}
+              </div>
+              <Settings className="w-3.5 h-3.5 opacity-70" />
             </div>
-            <p className="text-[10px] text-slate-400 leading-tight">
+            <p className="text-[10px] text-slate-400 leading-tight font-mono truncate">
               {appSettings?.system?.modemBaseUrl || 'http://192.168.100.1'}
             </p>
-          </div>
+            <span className="text-[10px] text-sky-400 font-semibold mt-1 inline-block">
+              Changer IP / Mode →
+            </span>
+          </button>
         </div>
       </aside>
 
@@ -411,6 +579,24 @@ export default function App() {
           {/* Actions Header */}
           <div className="flex items-center gap-3">
             <button
+              onClick={() => setActiveTab('settings')}
+              className={`hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-semibold transition ${
+                darkMode ? 'bg-slate-900 border-slate-800 hover:bg-slate-800 text-slate-200' : 'bg-slate-100 border-slate-200 hover:bg-slate-200 text-slate-800'
+              }`}
+              title="Configurer l'adresse IP et les identifiants du modem"
+            >
+              <Globe className="w-3.5 h-3.5 text-sky-400" />
+              <span className="font-mono">{(appSettings?.system?.modemBaseUrl || 'http://192.168.100.1').replace(/^https?:\/\//, '')}</span>
+              <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                appSettings?.system?.mode === 'real'
+                  ? 'bg-emerald-500/15 text-emerald-400'
+                  : 'bg-amber-500/15 text-amber-400'
+              }`}>
+                {appSettings?.system?.mode === 'real' ? 'LIVE' : 'MOCK'}
+              </span>
+            </button>
+
+            <button
               onClick={fetchAllData}
               className={`p-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition ${
                 darkMode ? 'bg-slate-900 border-slate-800 hover:bg-slate-800' : 'bg-slate-100 border-slate-200 hover:bg-slate-200'
@@ -431,6 +617,24 @@ export default function App() {
           </div>
         </header>
 
+        {/* BANNIÈRE MODEM HORS LIGNE / INJOIGNABLE */}
+        {status?.isOffline && (
+          <div className="bg-rose-500/10 border-b border-rose-500/30 px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-200">
+            <div className="flex items-center gap-2 font-semibold">
+              <XCircle className="w-4 h-4 text-rose-400 shrink-0" />
+              <span>
+                {status.errorMessage || `Modem injoignable sur ${appSettings?.system?.modemBaseUrl || 'http://192.168.100.1'}.`}
+              </span>
+            </div>
+            <button
+              onClick={() => setActiveTab('settings')}
+              className="px-3 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 font-bold"
+            >
+              Configurer mon IP Modem
+            </button>
+          </div>
+        )}
+
         {/* ALERTE DÉPASSEMENT QUOTA */}
         {isOverWarningThreshold && (
           <div className="bg-amber-500/10 border-b border-amber-500/30 px-6 py-2.5 flex items-center justify-between text-xs text-amber-200">
@@ -438,8 +642,8 @@ export default function App() {
               <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
               <span>
                 {isDailyOverQuota
-                  ? `Dépassement du quota journalier : ${dailyUsedGB} Go consommés aujourd'hui sur l'objectif de 3.33 Go !`
-                  : `Seuil d'alerte atteint : ${dailyUsedGB} Go consommés sur 3.33 Go journaliers (seuil fixé à 3 Go).`}
+                  ? `Dépassement du quota journalier : ${dailyUsedGB} Go consommés aujourd'hui sur l'objectif de ${dailyQuotaGB} Go !`
+                  : `Seuil d'alerte atteint : ${dailyUsedGB} Go consommés sur ${dailyQuotaGB} Go journaliers (seuil fixé à ${dailyWarningGB} Go).`}
               </span>
             </div>
             <button
@@ -458,17 +662,17 @@ export default function App() {
             <div className="space-y-6">
               {/* Grille des cartes récapitulatives */}
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-                {/* Carte 1 : Forfait 100 Go */}
+                {/* Carte 1 : Forfait Global */}
                 <div className={`p-5 rounded-2xl border ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200 shadow-sm'}`}>
                   <div className="flex justify-between items-start mb-2">
-                    <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Forfait 100 Go</span>
+                    <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Forfait {totalPlanGB} Go</span>
                     <HardDrive className="w-4 h-4 text-sky-400" />
                   </div>
                   <div className="text-2xl font-extrabold tracking-tight mb-1">
-                    {monthlyUsedGB} <span className="text-xs font-semibold text-slate-400">/ 100 Go</span>
+                    {monthlyUsedGB} <span className="text-xs font-semibold text-slate-400">/ {totalPlanGB} Go</span>
                   </div>
                   <div className="w-full bg-slate-800 rounded-full h-2 my-2 overflow-hidden">
-                    <div className="bg-sky-500 h-full rounded-full" style={{ width: `${Math.min(100, (monthlyUsedGB / 100) * 100)}%` }}></div>
+                    <div className="bg-sky-500 h-full rounded-full" style={{ width: `${Math.min(100, (monthlyUsedGB / totalPlanGB) * 100)}%` }}></div>
                   </div>
                   <span className="text-[11px] text-emerald-400 font-semibold">{remainingPlanGB} Go restants ce mois-ci</span>
                 </div>
@@ -480,7 +684,7 @@ export default function App() {
                     <Calendar className="w-4 h-4 text-emerald-400" />
                   </div>
                   <div className="text-2xl font-extrabold tracking-tight mb-1">
-                    {dailyUsedGB} <span className="text-xs font-semibold text-slate-400">/ 3.33 Go</span>
+                    {dailyUsedGB} <span className="text-xs font-semibold text-slate-400">/ {dailyQuotaGB} Go</span>
                   </div>
                   <div className="w-full bg-slate-800 rounded-full h-2 my-2 overflow-hidden">
                     <div
@@ -559,19 +763,19 @@ export default function App() {
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                 <div className={`p-6 rounded-2xl border ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
                   <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-2">1. Forfait Total Mensuel</span>
-                  <div className="text-3xl font-extrabold mb-1">{monthlyUsedGB} <span className="text-sm font-semibold text-slate-400">/ 100 Go</span></div>
+                  <div className="text-3xl font-extrabold mb-1">{monthlyUsedGB} <span className="text-sm font-semibold text-slate-400">/ {totalPlanGB} Go</span></div>
                   <div className="w-full bg-slate-800 rounded-full h-3 my-3 overflow-hidden">
-                    <div className="bg-gradient-to-r from-sky-500 to-indigo-500 h-full rounded-full" style={{ width: `${(monthlyUsedGB / totalPlanGB) * 100}%` }}></div>
+                    <div className="bg-gradient-to-r from-sky-500 to-indigo-500 h-full rounded-full" style={{ width: `${Math.min(100, (monthlyUsedGB / totalPlanGB) * 100)}%` }}></div>
                   </div>
                   <div className="flex justify-between text-xs text-slate-400">
                     <span>{Math.round((monthlyUsedGB / totalPlanGB) * 100)}% consommé</span>
-                    <span>13 jours restants</span>
+                    <span>{analyticsStats.avg > 0 ? Math.max(0, Math.floor(remainingPlanGB / analyticsStats.avg)) : 0} jours estimés</span>
                   </div>
                 </div>
 
                 <div className={`p-6 rounded-2xl border ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
-                  <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-2">2. Quota Quotidien (3 Colocs)</span>
-                  <div className="text-3xl font-extrabold mb-1">{dailyUsedGB} <span className="text-sm font-semibold text-slate-400">/ 3.33 Go</span></div>
+                  <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-2">2. Quota Quotidien ({userCount} Pers.)</span>
+                  <div className="text-3xl font-extrabold mb-1">{dailyUsedGB} <span className="text-sm font-semibold text-slate-400">/ {dailyQuotaGB} Go</span></div>
                   <div className="w-full bg-slate-800 rounded-full h-3 my-3 overflow-hidden">
                     <div
                       className={`h-full rounded-full ${isOverWarningThreshold ? 'bg-rose-500' : 'bg-emerald-400'}`}
@@ -579,7 +783,7 @@ export default function App() {
                     ></div>
                   </div>
                   <div className="flex justify-between text-xs text-slate-400">
-                    <span>Objectif : ~1.11 Go / personne</span>
+                    <span>Objectif : ~{quotaPerUserGB} Go / personne</span>
                     <span className={isOverWarningThreshold ? 'text-rose-400 font-bold' : 'text-emerald-400'}>
                       {remainingDailyGB > 0 ? `Reste ${remainingDailyGB} Go` : 'Épuisé'}
                     </span>
@@ -590,23 +794,27 @@ export default function App() {
                   <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-2">3. Solde de Données Restant</span>
                   <div className="text-3xl font-extrabold text-emerald-400 mb-1">{remainingPlanGB} Go</div>
                   <p className="text-xs text-slate-400 mt-2 leading-relaxed">
-                    À ce rythme ({analyticsStats.avg} Go/jour en moyenne), le forfait tiendra encore <strong>{Math.floor(remainingPlanGB / analyticsStats.avg)} jours</strong> sans recharge.
+                    À ce rythme ({analyticsStats.avg} Go/jour en moyenne), le forfait tiendra encore <strong>{analyticsStats.avg > 0 ? Math.floor(remainingPlanGB / analyticsStats.avg) : '∞'} jours</strong> sans recharge.
                   </p>
                 </div>
               </div>
 
-              {/* Attribution aux 3 colocataires */}
+              {/* Attribution aux utilisateurs */}
               <div className={`p-6 rounded-2xl border ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
-                <h3 className="text-sm font-bold mb-4 flex items-center gap-2">
-                  <Users className="w-4 h-4 text-indigo-400" />
-                  Répartition par Colocataire (Attribution Manuelle)
-                </h3>
+                <div className="flex items-center justify-between mb-4">
+                  <h3 className="text-sm font-bold flex items-center gap-2">
+                    <Users className="w-4 h-4 text-indigo-400" />
+                    Répartition par Utilisateur (Attribution Manuelle)
+                  </h3>
+                  <button
+                    onClick={() => setActiveTab('settings')}
+                    className="text-xs text-sky-400 hover:text-sky-300 font-semibold"
+                  >
+                    Modifier les noms / quotas →
+                  </button>
+                </div>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  {(usage?.roommates || [
-                    { name: 'Alex', usedGB: 1.05, sharePercent: 38 },
-                    { name: 'Mehdi', usedGB: 0.98, sharePercent: 35 },
-                    { name: 'Maxime', usedGB: 0.71, sharePercent: 27 }
-                  ]).map((rm, idx) => (
+                  {(usage?.roommates || userNames.map(name => ({ name, usedGB: 0, sharePercent: 0 }))).map((rm, idx) => (
                     <div key={idx} className="p-4 bg-slate-950/60 rounded-xl border border-slate-800">
                       <div className="flex justify-between items-center mb-1">
                         <span className="font-bold text-sm text-white">{rm.name}</span>
@@ -638,7 +846,7 @@ export default function App() {
                 </div>
                 <div className="p-4 bg-slate-900 border border-slate-800 rounded-2xl">
                   <span className="text-slate-400 font-bold block mb-1">Plafond Quota Référentiel</span>
-                  <div className="text-2xl font-extrabold text-amber-400">3.33 Go / jour</div>
+                  <div className="text-2xl font-extrabold text-amber-400">{dailyQuotaGB} Go / jour</div>
                 </div>
               </div>
 
@@ -647,7 +855,7 @@ export default function App() {
                 <div className="flex justify-between items-center mb-6">
                   <div>
                     <h3 className="text-sm font-bold">Évolution de la Consommation (30 Derniers Jours)</h3>
-                    <p className="text-xs text-slate-400">Ligne pointillée jaune = quota cible de 3.33 Go/jour</p>
+                    <p className="text-xs text-slate-400">Ligne pointillée jaune = quota cible de {dailyQuotaGB} Go/jour</p>
                   </div>
                 </div>
 
@@ -667,7 +875,7 @@ export default function App() {
                         contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '12px', fontSize: '12px' }}
                         formatter={(val) => [`${val} Go`, 'Consommation']}
                       />
-                      <ReferenceLine y={3.33} stroke="#fbbf24" strokeDasharray="4 4" label={{ value: 'Quota 3.33 Go', fill: '#fbbf24', fontSize: 10 }} />
+                      <ReferenceLine y={dailyQuotaGB} stroke="#fbbf24" strokeDasharray="4 4" label={{ value: `Quota ${dailyQuotaGB} Go`, fill: '#fbbf24', fontSize: 10 }} />
                       <Area type="monotone" dataKey="totalGB" stroke="#38bdf8" strokeWidth={2} fillOpacity={1} fill="url(#colorGB)" />
                     </AreaChart>
                   </ResponsiveContainer>
@@ -732,9 +940,19 @@ export default function App() {
                         <tr key={dev.mac} className="hover:bg-slate-800/40 transition">
                           <td className="py-3 px-4 font-semibold text-white">{dev.hostname}</td>
                           <td className="py-3 px-4">
-                            <span className="px-2 py-0.5 rounded bg-sky-500/10 text-sky-400 font-bold border border-sky-500/20">
-                              {dev.userAssigned || 'Non assigné'}
-                            </span>
+                            <select
+                              value={dev.userAssigned || 'Non assigné'}
+                              onChange={e => handleAssignDeviceUser(dev.mac, e.target.value)}
+                              className="px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-sky-400 font-bold text-xs focus:outline-none focus:border-sky-500"
+                            >
+                              <option value="Non assigné">Non assigné</option>
+                              {userNames.map((u, i) => (
+                                <option key={i} value={u}>{u}</option>
+                              ))}
+                              {dev.userAssigned && !userNames.includes(dev.userAssigned) && dev.userAssigned !== 'Non assigné' && (
+                                <option value={dev.userAssigned}>{dev.userAssigned}</option>
+                              )}
+                            </select>
                           </td>
                           <td className="py-3 px-4 font-mono text-slate-400">{dev.ip}</td>
                           <td className="py-3 px-4 font-mono text-slate-400">{dev.mac}</td>
@@ -742,6 +960,8 @@ export default function App() {
                           <td className="py-3 px-4">
                             {dev.isBlocked ? (
                               <span className="px-2 py-0.5 rounded bg-rose-500/10 text-rose-400 border border-rose-500/20 font-bold">Bloqué</span>
+                            ) : dev.isOnline === 0 ? (
+                              <span className="px-2 py-0.5 rounded bg-slate-700/30 text-slate-400 border border-slate-700 font-bold">Hors-ligne</span>
                             ) : (
                               <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-bold">Connecté</span>
                             )}
@@ -856,7 +1076,7 @@ export default function App() {
                   Simulateur d'Usage & Activités Restantes Aujourd'hui
                 </h3>
                 <p className="text-xs text-slate-400 mb-6">
-                  Estimation du temps d'activité possible avec les <strong className="text-emerald-400 font-bold">{remainingDailyGB} Go</strong> restants aujourd'hui sur l'objectif de 3.33 Go.
+                  Estimation du temps d'activité possible avec les <strong className="text-emerald-400 font-bold">{remainingDailyGB} Go</strong> restants aujourd'hui sur l'objectif de {dailyQuotaGB} Go.
                 </p>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -965,6 +1185,260 @@ export default function App() {
                   <RotateCcw className="w-3.5 h-3.5" />
                   Redémarrer le modem
                 </button>
+              </div>
+            </div>
+          )}
+
+          {/* ================= 9. CONNEXION MODEM & RÉGLAGES ================= */}
+          {activeTab === 'settings' && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Carte 1 : Connexion à votre modem M23 */}
+              <div className={`p-6 rounded-2xl border ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
+                <h3 className="text-sm font-bold mb-1 flex items-center gap-2">
+                  <Globe className="w-4 h-4 text-sky-400" />
+                  Connexion à votre Modem 4G M23
+                </h3>
+                <p className="text-xs text-slate-400 mb-5">
+                  Entrez l'adresse IP locale et les identifiants de votre propre modem pour le gérer en direct.
+                </p>
+
+                <form onSubmit={handleSaveModemConfig} className="space-y-4">
+                  {/* Sélecteur Mode */}
+                  <div>
+                    <label className="text-xs font-semibold text-slate-400 block mb-2">Mode de fonctionnement :</label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setModemMode('real')}
+                        className={`py-2.5 px-3 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-2 ${
+                          modemMode === 'real'
+                            ? 'bg-emerald-600/20 border-emerald-500 text-emerald-400'
+                            : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        <Radio className="w-3.5 h-3.5" />
+                        Mode Réel (Modem)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setModemMode('mock')}
+                        className={`py-2.5 px-3 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-2 ${
+                          modemMode === 'mock'
+                            ? 'bg-amber-600/20 border-amber-500 text-amber-400'
+                            : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        <Sliders className="w-3.5 h-3.5" />
+                        Mode Simulation (Démo)
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Adresse IP / URL */}
+                  <div>
+                    <label className="text-xs font-semibold text-slate-400 block mb-1">
+                      Adresse IP ou URL du Modem :
+                    </label>
+                    <input
+                      type="text"
+                      value={modemIp}
+                      onChange={e => setModemIp(e.target.value)}
+                      placeholder="Ex: 192.168.100.1 ou http://192.168.1.1"
+                      className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-sky-500"
+                      required
+                    />
+                    <div className="flex flex-wrap gap-1.5 mt-2">
+                      {['192.168.100.1', '192.168.1.1', '192.168.8.1', '192.168.0.1'].map(ipPreset => (
+                        <button
+                          key={ipPreset}
+                          type="button"
+                          onClick={() => setModemIp(`http://${ipPreset}`)}
+                          className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700"
+                        >
+                          {ipPreset}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Chemin API */}
+                  <div>
+                    <label className="text-xs font-semibold text-slate-400 block mb-1">
+                      Chemin API JSON (Firmware M23) :
+                    </label>
+                    <input
+                      type="text"
+                      value={modemCmdPath}
+                      onChange={e => setModemCmdPath(e.target.value)}
+                      placeholder="himiapi/json"
+                      className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-sky-500"
+                    />
+                    <p className="text-[10px] text-slate-500 mt-1">
+                      Par défaut <code>himiapi/json</code> pour les modems M23 (laisser vide si racine <code>/</code>).
+                    </p>
+                  </div>
+
+                  {/* Identifiants Modem */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-xs font-semibold text-slate-400 block mb-1">Utilisateur :</label>
+                      <input
+                        type="text"
+                        value={modemUsername}
+                        onChange={e => setModemUsername(e.target.value)}
+                        placeholder="admin"
+                        className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-slate-400 block mb-1">Mot de passe :</label>
+                      <div className="relative">
+                        <input
+                          type={showModemPwd ? 'text' : 'password'}
+                          value={modemPassword}
+                          onChange={e => setModemPassword(e.target.value)}
+                          placeholder={appSettings?.system?.hasModemPassword ? '•••••••• (inchangé si vide)' : 'admin'}
+                          className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 pr-9 text-xs text-white focus:outline-none focus:border-sky-500"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowModemPwd(!showModemPwd)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
+                        >
+                          {showModemPwd ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Résultat test connexion */}
+                  {modemTestResult && (
+                    <div className={`p-3 rounded-xl border text-xs ${
+                      modemTestResult.success
+                        ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                        : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                    }`}>
+                      <div className="flex items-start gap-2">
+                        {modemTestResult.success ? <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" /> : <XCircle className="w-4 h-4 shrink-0 mt-0.5" />}
+                        <span>{modemTestResult.message}</span>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Boutons Test & Enregistrer */}
+                  <div className="flex flex-wrap gap-3 pt-2">
+                    <button
+                      type="button"
+                      onClick={handleTestModemConnection}
+                      disabled={testingModem}
+                      className="flex-1 py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white font-bold text-xs transition disabled:opacity-50"
+                    >
+                      {testingModem ? 'Test en cours...' : 'Tester la connexion'}
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingModem}
+                      className="flex-1 py-2.5 px-4 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs shadow-lg shadow-sky-600/20 transition disabled:opacity-50"
+                    >
+                      {savingModem ? 'Application...' : 'Enregistrer & Appliquer'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+
+              {/* Carte 2 : Personnalisation du Forfait & des Utilisateurs */}
+              <div className={`p-6 rounded-2xl border ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
+                <h3 className="text-sm font-bold mb-1 flex items-center gap-2">
+                  <Users className="w-4 h-4 text-indigo-400" />
+                  Forfait Internet & Utilisateurs
+                </h3>
+                <p className="text-xs text-slate-400 mb-5">
+                  Adaptez le volume du forfait mensuel, les seuils d'alerte et les noms des personnes partageant la connexion.
+                </p>
+
+                <form onSubmit={handleSavePlanSettings} className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-xs font-semibold text-slate-400 block mb-1">Forfait Total (Go) :</label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="1"
+                        value={planTotalGB}
+                        onChange={e => setPlanTotalGB(e.target.value)}
+                        className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-slate-400 block mb-1">Nombre de personnes :</label>
+                      <input
+                        type="number"
+                        min="1"
+                        max="10"
+                        value={planUserCount}
+                        onChange={e => setPlanUserCount(e.target.value)}
+                        className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500"
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-xs font-semibold text-slate-400 block mb-1">Budget Quotidien (Go/jour) :</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.1"
+                        value={planDailyQuotaGB}
+                        onChange={e => setPlanDailyQuotaGB(e.target.value)}
+                        className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-slate-400 block mb-1">Seuil d'Alerte (Go/jour) :</label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0.1"
+                        value={planDailyWarningGB}
+                        onChange={e => setPlanDailyWarningGB(e.target.value)}
+                        className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500"
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-semibold text-slate-400 block mb-1">
+                      Noms des utilisateurs (séparés par des virgules) :
+                    </label>
+                    <input
+                      type="text"
+                      value={planUserNames}
+                      onChange={e => setPlanUserNames(e.target.value)}
+                      placeholder="Ex: Utilisateur 1, Utilisateur 2, Utilisateur 3"
+                      className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500"
+                    />
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800 text-[11px] text-slate-400 flex items-start gap-2">
+                    <Lock className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+                    <span>
+                      Votre mot de passe modem reste uniquement dans la mémoire du serveur proxy local et n'est jamais exposé au navigateur.
+                    </span>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={savingPlan}
+                    className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-lg shadow-indigo-600/20 transition disabled:opacity-50"
+                  >
+                    {savingPlan ? 'Enregistrement...' : 'Sauvegarder le Forfait & Utilisateurs'}
+                  </button>
+                </form>
               </div>
             </div>
           )}

@@ -120,4 +120,36 @@ describe('M23 Service & Protocole JSON', () => {
     const usedDay3 = 3.4;
     assert.equal(usedDay3 >= dailyQuota, true, 'Doit marquer le quota dépassé au-delà de 3.33 Go');
   });
+
+  test('9. Validation et normalisation dynamique de l\'IP/URL modem', () => {
+    assert.equal(m23Service.normalizeModemUrl('192.168.100.1'), 'http://192.168.100.1');
+    assert.equal(m23Service.normalizeModemUrl('http://192.168.8.1:8080/'), 'http://192.168.8.1:8080');
+    assert.equal(m23Service.normalizeModemUrl('https://modem.local'), 'https://modem.local');
+
+    assert.throws(() => m23Service.normalizeModemUrl(''), /requise/);
+    assert.throws(() => m23Service.normalizeModemUrl('ftp://192.168.1.1'), /HTTP et HTTPS/);
+    assert.throws(() => m23Service.normalizeModemUrl('http://admin:pass@192.168.1.1'), /identifiants/);
+    assert.throws(() => m23Service.normalizeModemUrl('http://192.168.1.1/admin'), /uniquement l'IP/);
+  });
+
+  test('10. Mise à jour dynamique de la configuration modem sans exposer le mot de passe', () => {
+    m23Service.sessionId = 'old_session';
+    const updated = m23Service.updateConnectionConfig({
+      mode: 'mock',
+      modemBaseUrl: '192.168.8.1',
+      modemCmdPath: '/himiapi/json/',
+      modemUsername: 'operator',
+      modemPassword: 'secret_password'
+    });
+
+    assert.equal(updated.mode, 'mock');
+    assert.equal(updated.modemBaseUrl, 'http://192.168.8.1');
+    assert.equal(updated.modemCmdPath, 'himiapi/json');
+    assert.equal(updated.modemUsername, 'operator');
+    assert.equal(updated.hasModemPassword, true);
+    assert.equal(updated.modemPassword, undefined);
+    assert.equal(m23Service.sessionId, null, 'Changer de modem doit réinitialiser la session');
+
+    m23Service.reloadConfig();
+  });
 });
