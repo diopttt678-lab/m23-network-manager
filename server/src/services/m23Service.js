@@ -164,7 +164,7 @@ class M23Service {
     const cleanedPath = String(rawPath || '').trim().replace(/^\/+/, '').replace(/\/+$/, '');
     const targetUrl = cleanedPath ? `/${cleanedPath}` : '/';
     const user = (modemUsername && String(modemUsername).trim()) || this.username || 'admin';
-    const pass = (modemPassword !== undefined && String(modemPassword) !== '') ? String(modemPassword) : this.password;
+    const pass = String(modemPassword || this.password || 'admin');
 
     const probeClient = axios.create({
       baseURL: targetBaseUrl,
@@ -191,7 +191,7 @@ class M23Service {
           reachable: true,
           authenticated: false,
           modemBaseUrl: targetBaseUrl,
-          message: loginData?.message || 'Modem joignable mais authentification refusée (vérifiez utilisateur/mot de passe).'
+          message: loginData?.message || 'Modem joignable mais authentification refusée avec le mot de passe par défaut (admin). Votre modem a peut-être un mot de passe admin personnalisé. Saisissez-le dans la configuration.'
         };
       }
 
