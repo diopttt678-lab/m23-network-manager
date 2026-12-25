@@ -256,6 +256,19 @@ class DbService {
     this.db.prepare('DELETE FROM modem_cache WHERE key = ?').run(key);
   }
 
+  // --- Reset pour les tests (isolation SQLite) ---
+  reset() {
+    this.db.exec(`
+      DELETE FROM settings;
+      DELETE FROM history;
+      DELETE FROM devices;
+      DELETE FROM alerts;
+      DELETE FROM modem_cache;
+      DELETE FROM sms;
+    `);
+    this.seedDefaultData();
+  }
+
   // --- Helpers Alertes ---
   getAlerts(limit = 20) {
     return this.db.prepare('SELECT * FROM alerts ORDER BY timestamp DESC LIMIT ?').all(limit);

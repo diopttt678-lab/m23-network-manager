@@ -1,11 +1,12 @@
 process.env.NODE_ENV = 'test';
 process.env.MODE = 'mock';
-const { test, describe, before, after } = require('node:test');
+const { test, describe, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 
 // Charger l'application Express
 const app = require('../src/server');
+const dbService = require('./../src/services/dbService');
 
 describe('API REST Integration Tests', () => {
   let server;
@@ -24,6 +25,10 @@ describe('API REST Integration Tests', () => {
 
   after(async () => {
     await new Promise((resolve) => server.close(resolve));
+  });
+
+  beforeEach(() => {
+    dbService.reset();
   });
 
   async function fetchJson(endpoint, options = {}) {

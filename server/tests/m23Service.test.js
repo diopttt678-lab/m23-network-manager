@@ -16,6 +16,7 @@ const dbService = require('../src/services/dbService');
 
 describe('M23 Service & Protocole JSON', () => {
   beforeEach(() => {
+    dbService.reset();
     m23Service.mode = 'mock';
     m23Service.sessionId = null;
     m23Service.sessionExpiresAt = 0;
