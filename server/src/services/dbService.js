@@ -281,6 +281,10 @@ class DbService {
   }
 }
 
-// Instance singleton pointant vers m23_data.db dans le dossier server
-const dbFilePath = path.join(__dirname, '..', '..', 'm23_data.db');
+// Use an isolated database for tests and an overrideable path for deployments.
+// This prevents separate Node test workers from opening and writing the
+// application database concurrently.
+const dbFilePath = process.env.NODE_ENV === 'test'
+  ? ':memory:'
+  : (process.env.DB_PATH || path.join(__dirname, '..', '..', 'm23_data.db'));
 module.exports = new DbService(dbFilePath);
